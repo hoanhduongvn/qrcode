@@ -1,0 +1,6 @@
+User-agent: *
+Disallow: /auth/
+Disallow: /admin/
+Disallow: /qrcode/
+Disallow: /go/
+ 

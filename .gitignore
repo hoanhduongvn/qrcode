@@ -1,0 +1,33 @@
+# Environment & secrets
+.env
+key/
+*.pem
+*.key
+*.crt
+*.csr
+
+# Database dumps
+*.sql
+*.sql.gz
+
+# Dependencies & build caches
+/vendor/
+/node_modules/
+
+# CodeIgniter writable runtime data
+/writable/cache/*
+!/writable/cache/index.html
+/writable/debugbar/*
+!/writable/debugbar/index.html
+/writable/logs/*
+!/writable/logs/index.html
+/writable/session/*
+!/writable/session/index.html
+/writable/uploads/*
+!/writable/uploads/index.html
+
+# OS / IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
