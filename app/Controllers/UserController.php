@@ -2,6 +2,8 @@
 
 namespace App\Controllers;
 
+use App\Filters\AuthFilter;
+use App\Libraries\ShortUrlCache;
 use App\Models\QrCodeModel;
 use App\Models\ShortUrlModel;
 use App\Models\UserModel;
@@ -287,6 +289,8 @@ class UserController extends BaseController
                 return redirect()->back()->with('error', 'Đã xảy ra lỗi khi cập nhật tài khoản!');
             }
 
+            AuthFilter::forgetUserCache($targetId);
+
             if ($isSelf) {
                 session()->set('user_name', $newName);
                 if (isset($updateData['email'])) {
@@ -327,6 +331,12 @@ class UserController extends BaseController
         $qrModel       = new QrCodeModel();
         $shortUrlModel = new ShortUrlModel();
 
+        // Thu thập danh sách short_code của user trước khi xóa để xóa cache chuyển hướng ngay lập tức
+        $ownedCodes = array_column(
+            $shortUrlModel->select('short_code')->where('user_id', $targetId)->findAll(),
+            'short_code'
+        );
+
         $qrModel->where('user_id', $targetId)->delete();
         $shortUrlModel->where('user_id', $targetId)->delete();
         $userModel->delete($targetId);
@@ -336,6 +346,9 @@ class UserController extends BaseController
         if ($db->transStatus() === false) {
             return redirect()->to('/admin/users')->with('error', 'Đã xảy ra lỗi khi xóa tài khoản!');
         }
+
+        AuthFilter::forgetUserCache($targetId);
+        ShortUrlCache::forgetMany($ownedCodes);
 
         return redirect()->to('/admin/users')->with('success', 'Đã xóa tài khoản cùng toàn bộ mã QR và Short URL của người dùng!');
     }
@@ -374,6 +387,7 @@ class UserController extends BaseController
 
         $newStatus = ((int) ($user['active'] ?? 0) === 1) ? 0 : 1;
         $userModel->update($targetId, ['active' => $newStatus]);
+        AuthFilter::forgetUserCache($targetId);
 
         return $this->response->setJSON([
             'success'   => true,

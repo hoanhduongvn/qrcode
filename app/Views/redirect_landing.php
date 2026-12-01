@@ -3,10 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="shortcut icon" type="image/png" href="<?= base_url('favicon.png') ?>">
-    <link rel="apple-touch-icon" href="<?= base_url('favicon.png') ?>">
+    <link rel="shortcut icon" type="image/png" href="<?= asset_url('favicon.png'); ?>">
+    <link rel="apple-touch-icon" href="<?= asset_url('favicon.png'); ?>">
     <title>Chọn phiên bản tài liệu</title>
-    <link rel="stylesheet" href="<?= base_url('css/output.css'); ?>">
+    <link rel="stylesheet" href="<?= asset_url('css/output.css'); ?>">
 </head>
 <body class="font-sans bg-slate-100 min-h-screen flex items-center justify-center m-0">
 

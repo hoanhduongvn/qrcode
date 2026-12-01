@@ -2,6 +2,7 @@
 
 namespace App\Controllers;
 
+use App\Filters\AuthFilter;
 use App\Models\UserModel;
 use Config\Services;
 use GuzzleHttp\Client;
@@ -332,6 +333,7 @@ class AuthController extends BaseController
                 }
 
                 $userModel->update($user['id'], $updateData);
+                AuthFilter::forgetUserCache((int) $user['id']);
                 $user = $userModel->find($user['id']);
             } elseif ((string) $user['google_id'] !== $googleId) {
                 log_message('warning', 'Google ID mismatch for email: ' . $email);

@@ -4,6 +4,7 @@ namespace App\Controllers\Admin;
 
 use App\Controllers\BaseController;
 use App\Libraries\QrCodeService;
+use App\Libraries\ShortUrlCache;
 use App\Libraries\UrlValidator;
 use App\Models\QrCodeModel;
 use App\Models\ShortUrlDetailModel;
@@ -30,42 +31,8 @@ class QrCodeController extends BaseController
         $keyword  = is_string($rawKeyword) ? mb_substr(trim($rawKeyword), 0, 150) : '';
         $beforeId = (is_string($rawBeforeId) && ctype_digit($rawBeforeId)) ? (int) $rawBeforeId : null;
 
-        $model   = new QrCodeModel();
-        $builder = $model->select('qrcodes.*, qrcodes.user_name as name, short_urls.short_code, short_urls.total_clicks')
-            ->join('short_urls', 'short_urls.id = qrcodes.short_url_id', 'left');
-
-        if ($keyword !== '') {
-            // Loại bỏ các toán tử đặc biệt của MySQL FULLTEXT BOOLEAN MODE để tránh lỗi 500
-            $cleanTerms = preg_replace('/[+\-><()~*"@]+/', ' ', $keyword);
-            $words      = array_values(array_filter(
-                preg_split('/\s+/u', trim((string) $cleanTerms)) ?: [],
-                static fn (string $w): bool => mb_strlen($w) >= 2
-            ));
-
-            if (!empty($words)) {
-                $booleanQuery = implode(' ', array_map(static fn (string $w): string => '+' . $w . '*', $words));
-                $safeQuery    = $model->db->escape($booleanQuery);
-
-                $builder->groupStart()
-                    ->where("MATCH(qrcodes.title, qrcodes.user_name) AGAINST({$safeQuery} IN BOOLEAN MODE)", null, false)
-                    ->orLike('short_urls.short_code', $keyword)
-                    ->orLike('qrcodes.title', $keyword)
-                    ->groupEnd();
-            } else {
-                $builder->groupStart()
-                    ->like('qrcodes.title', $keyword)
-                    ->orLike('qrcodes.user_name', $keyword)
-                    ->orLike('short_urls.short_code', $keyword)
-                    ->groupEnd();
-            }
-        }
-
-        if ($beforeId !== null && $beforeId > 0) {
-            $builder->where('qrcodes.id <', $beforeId);
-        }
-
         $limit   = 20;
-        $results = $builder->orderBy('qrcodes.id', 'DESC')->findAll($limit + 1);
+        $results = $this->searchQrCodes($keyword, $beforeId, $limit);
 
         $hasNext = false;
         $nextId  = null;
@@ -87,6 +54,130 @@ class QrCodeController extends BaseController
         return view('admin/qrcode_list', $data);
     }
 
+    /**
+     * Tìm kiếm tối ưu theo index (FULLTEXT + UNIQUE short_code), tránh ghép OR LIKE làm mất index.
+     * Chỉ dùng fallback LIKE khi từ khóa quá ngắn (< 3 ký tự) hoặc là chuỗi con giữa từ không khớp FULLTEXT.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function searchQrCodes(string $keyword, ?int $beforeId, int $limit): array
+    {
+        $fetchLimit = $limit + 1;
+
+        if ($keyword === '') {
+            $model   = new QrCodeModel();
+            $builder = $model->select('qrcodes.*, qrcodes.user_name as name, short_urls.short_code, short_urls.total_clicks')
+                ->join('short_urls', 'short_urls.id = qrcodes.short_url_id', 'left');
+
+            if ($beforeId !== null && $beforeId > 0) {
+                $builder->where('qrcodes.id <', $beforeId);
+            }
+
+            return $builder->orderBy('qrcodes.id', 'DESC')->findAll($fetchLimit);
+        }
+
+        // 1. Trích xuất ứng viên short_code (hỗ trợ cả trường hợp Admin dán nguyên URL rút gọn)
+        $codeCandidate = $keyword;
+        if (preg_match('#^https?://#i', $codeCandidate)) {
+            $parsedPath    = trim((string) parse_url($codeCandidate, PHP_URL_PATH), '/');
+            $codeCandidate = $parsedPath !== '' ? explode('/', $parsedPath)[0] : '';
+        }
+
+        $matchedShortIds = [];
+        if ($codeCandidate !== '' && preg_match('/^[a-zA-Z0-9_-]{2,64}$/', $codeCandidate)) {
+            $shortModel = new ShortUrlModel();
+            $shortRows  = $shortModel->select('id')
+                ->like('short_code', $codeCandidate, 'after') // Prefix match tận dụng UNIQUE INDEX short_code
+                ->findAll(200);
+
+            foreach ($shortRows as $sRow) {
+                $matchedShortIds[] = (int) $sRow['id'];
+            }
+        }
+
+        // 2. Tách từ cho InnoDB FULLTEXT (innodb_ft_min_token_size = 3) và các từ ngắn 1-2 ký tự
+        $cleanTerms = preg_replace('/[+\-><()~*"@]+/', ' ', $keyword);
+        $allWords   = array_values(array_filter(
+            preg_split('/\s+/u', trim((string) $cleanTerms)) ?: [],
+            static fn (string $w): bool => $w !== ''
+        ));
+
+        $ftWords    = [];
+        $shortWords = [];
+        foreach ($allWords as $w) {
+            if (mb_strlen($w, 'UTF-8') >= 3) {
+                $ftWords[] = $w;
+            } else {
+                $shortWords[] = $w;
+            }
+        }
+
+        $mergedById = [];
+
+        // Nhánh A: Tra cứu theo short_url_id đã khớp prefix index
+        if (!empty($matchedShortIds)) {
+            $modelA   = new QrCodeModel();
+            $builderA = $modelA->select('qrcodes.*, qrcodes.user_name as name, short_urls.short_code, short_urls.total_clicks')
+                ->join('short_urls', 'short_urls.id = qrcodes.short_url_id', 'left')
+                ->whereIn('qrcodes.short_url_id', $matchedShortIds);
+
+            if ($beforeId !== null && $beforeId > 0) {
+                $builderA->where('qrcodes.id <', $beforeId);
+            }
+
+            foreach ($builderA->orderBy('qrcodes.id', 'DESC')->findAll($fetchLimit) as $row) {
+                $mergedById[(int) $row['id']] = $row;
+            }
+        }
+
+        // Nhánh B: Tra cứu bằng FULLTEXT INDEX (khớp tiền tố từng từ >= 3 ký tự, lọc AND thêm từ ngắn nếu có)
+        if (!empty($ftWords)) {
+            $modelB       = new QrCodeModel();
+            $booleanQuery = implode(' ', array_map(static fn (string $w): string => '+' . $w . '*', $ftWords));
+            $safeQuery    = $modelB->db->escape($booleanQuery);
+
+            $builderB = $modelB->select('qrcodes.*, qrcodes.user_name as name, short_urls.short_code, short_urls.total_clicks')
+                ->join('short_urls', 'short_urls.id = qrcodes.short_url_id', 'left')
+                ->where("MATCH(qrcodes.title, qrcodes.user_name) AGAINST({$safeQuery} IN BOOLEAN MODE)", null, false);
+
+            foreach ($shortWords as $sw) {
+                $builderB->groupStart()
+                    ->like('qrcodes.title', $sw)
+                    ->orLike('qrcodes.user_name', $sw)
+                    ->groupEnd();
+            }
+
+            if ($beforeId !== null && $beforeId > 0) {
+                $builderB->where('qrcodes.id <', $beforeId);
+            }
+
+            foreach ($builderB->orderBy('qrcodes.id', 'DESC')->findAll($fetchLimit) as $row) {
+                $mergedById[(int) $row['id']] = $row;
+            }
+        }
+
+        if (!empty($mergedById)) {
+            krsort($mergedById, SORT_NUMERIC);
+            return array_slice(array_values($mergedById), 0, $fetchLimit);
+        }
+
+        // Fallback an toàn cho từ khóa ngắn (< 3 ký tự) hoặc tìm chuỗi con ở giữa từ
+        $modelFallback   = new QrCodeModel();
+        $builderFallback = $modelFallback->select('qrcodes.*, qrcodes.user_name as name, short_urls.short_code, short_urls.total_clicks')
+            ->join('short_urls', 'short_urls.id = qrcodes.short_url_id', 'left')
+            ->groupStart()
+                ->like('qrcodes.title', $keyword)
+                ->orLike('qrcodes.user_name', $keyword)
+                ->orLike('short_urls.short_code', $keyword)
+            ->groupEnd();
+
+        if ($beforeId !== null && $beforeId > 0) {
+            $builderFallback->where('qrcodes.id <', $beforeId);
+        }
+
+        return $builderFallback->orderBy('qrcodes.id', 'DESC')->findAll($fetchLimit);
+    }
+
     public function getJson($id)
     {
         if (!$this->request->isAJAX()) {
@@ -98,22 +189,17 @@ class QrCodeController extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'message' => 'Forbidden']);
         }
 
-        $qrModel       = new QrCodeModel();
-        $shortUrlModel = new ShortUrlModel();
+        $qrModel = new QrCodeModel();
+        $item    = $qrModel->select('qrcodes.*, short_urls.short_code')
+            ->join('short_urls', 'short_urls.id = qrcodes.short_url_id', 'left')
+            ->where('qrcodes.id', (int) $id)
+            ->first();
 
-        $item = $qrModel->find((int) $id);
         if (!$item) {
             return $this->response->setStatusCode(404)->setJSON(['status' => 'error', 'message' => 'Not found']);
         }
 
-        $shortCode = '';
-        if (!empty($item['short_url_id'])) {
-            $shortUrl = $shortUrlModel->find((int) $item['short_url_id']);
-            if ($shortUrl) {
-                $shortCode = $shortUrl['short_code'];
-            }
-        }
-
+        $shortCode = (string) ($item['short_code'] ?? '');
         $qrContent = rtrim(base_url(), '/') . ($shortCode !== '' ? '/' . $shortCode : '');
         $svgMarkup = QrCodeService::generateSvg($qrContent, $item['style']);
 
@@ -239,6 +325,9 @@ class QrCodeController extends BaseController
 
         $qrModel->update((int) $id, ['updated_at' => date('Y-m-d H:i:s')]);
 
+        ShortUrlCache::forget($item['short_code'] ?? '');
+        ShortUrlCache::forget($finalCode);
+
         $newFullUrl = $baseUrl . '/' . $finalCode;
         $newSvg     = QrCodeService::generateSvg($newFullUrl, (string) $item['style']);
 
@@ -262,7 +351,10 @@ class QrCodeController extends BaseController
         $detailModel = new ShortUrlDetailModel();
         $userModel   = new UserModel();
 
-        $item = $qrModel->find((int) $id);
+        $item = $qrModel->select('qrcodes.*, short_urls.short_code')
+            ->join('short_urls', 'short_urls.id = qrcodes.short_url_id', 'left')
+            ->where('qrcodes.id', (int) $id)
+            ->first();
         if (!$item) {
             return redirect()->to('admin/qrcode/list')->with('error', 'Không tìm thấy mã QR cần sửa!');
         }
@@ -319,6 +411,8 @@ class QrCodeController extends BaseController
                 return redirect()->back()->with('error', 'Đã xảy ra lỗi khi cập nhật mã QR!');
             }
 
+            ShortUrlCache::forget($item['short_code'] ?? '');
+
             return redirect()->to('admin/qrcode/list')->with('success', 'Cập nhật mã QR thành công!');
         }
 
@@ -340,7 +434,10 @@ class QrCodeController extends BaseController
         $qrModel       = new QrCodeModel();
         $shortUrlModel = new ShortUrlModel();
 
-        $item = $qrModel->find((int) $id);
+        $item = $qrModel->select('qrcodes.*, short_urls.short_code')
+            ->join('short_urls', 'short_urls.id = qrcodes.short_url_id', 'left')
+            ->where('qrcodes.id', (int) $id)
+            ->first();
         if (!$item) {
             return redirect()->to('admin/qrcode/list')->with('error', 'Không tìm thấy mã QR cần xóa.');
         }
@@ -358,6 +455,8 @@ class QrCodeController extends BaseController
         if ($db->transStatus() === false) {
             return redirect()->to('admin/qrcode/list')->with('error', 'Đã xảy ra lỗi khi xóa mã QR!');
         }
+
+        ShortUrlCache::forget($item['short_code'] ?? '');
 
         return redirect()->to('admin/qrcode/list')->with('success', 'Đã xóa mã QR khỏi hệ thống thành công!');
     }

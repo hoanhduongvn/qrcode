@@ -13,3 +13,25 @@
  *
  * @see: https://codeigniter.com/user_guide/extending/common.html
  */
+
+if (!function_exists('asset_url')) {
+    /**
+     * Trả về URL tài nguyên tĩnh kèm tham số phiên bản ?v=<filemtime>
+     * để trình duyệt cache lâu dài nhưng tự động tải bản mới ngay khi tệp thay đổi.
+     */
+    function asset_url(string $relativePath): string
+    {
+        static $versionCache = [];
+
+        $normalized = ltrim($relativePath, '/');
+        $url        = base_url($normalized);
+
+        if (!array_key_exists($normalized, $versionCache)) {
+            $fullPath                  = FCPATH . str_replace('/', DIRECTORY_SEPARATOR, $normalized);
+            $mtime                     = is_file($fullPath) ? @filemtime($fullPath) : false;
+            $versionCache[$normalized] = $mtime !== false ? (string) $mtime : '';
+        }
+
+        return $versionCache[$normalized] !== '' ? $url . '?v=' . $versionCache[$normalized] : $url;
+    }
+}

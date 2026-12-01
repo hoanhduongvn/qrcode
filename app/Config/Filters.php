@@ -75,7 +75,6 @@ class Filters extends BaseFilters
     public array $globals = [
         'before' => [
             // 'honeypot',
-            'csrf',
             'invalidchars',
         ],
         'after' => [
@@ -97,7 +96,14 @@ class Filters extends BaseFilters
      *
      * @var array<string, list<string>>
      */
-    public array $methods = [];
+    public array $methods = [
+        // Chỉ chạy CSRF trên các phương thức thay đổi dữ liệu để tránh khởi tạo file Session
+        // trên mọi request GET chuyển hướng QR/Shortlink của khách vãng lai.
+        'POST'   => ['csrf'],
+        'PUT'    => ['csrf'],
+        'PATCH'  => ['csrf'],
+        'DELETE' => ['csrf'],
+    ];
 
     /**
      * List of filter aliases that should run on any

@@ -6,13 +6,13 @@
     <meta name="csrf-token" content="<?= esc(csrf_hash(), 'attr'); ?>">
     <meta name="csrf-header" content="<?= esc(csrf_header(), 'attr'); ?>">
     <title><?= esc($title ?? 'QR Studio - Hệ Thống Quản Lý'); ?></title>
-    <link rel="shortcut icon" type="image/png" href="<?= base_url('favicon.png') ?>">
-    <link rel="apple-touch-icon" href="<?= base_url('favicon.png') ?>">
+    <link rel="shortcut icon" type="image/png" href="<?= asset_url('favicon.png'); ?>">
+    <link rel="apple-touch-icon" href="<?= asset_url('favicon.png'); ?>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="<?= base_url('css/output.css'); ?>">
-    <script defer src="<?= base_url('js/alpine.min.js'); ?>"></script>
+    <link rel="stylesheet" href="<?= asset_url('css/output.css'); ?>">
+    <script defer src="<?= asset_url('js/alpine.min.js'); ?>"></script>
 </head>
 <body class="font-['Plus_Jakarta_Sans'] bg-slate-50 text-slate-900 leading-relaxed min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
 

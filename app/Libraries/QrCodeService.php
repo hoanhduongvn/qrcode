@@ -18,6 +18,16 @@ class QrCodeService
         'full_dots',
     ];
 
+    private const SVG_CACHE_PREFIX = 'qr_svg_v1_';
+    private const SVG_CACHE_TTL    = 86400; // 24 giờ
+
+    /**
+     * Cache trong RAM theo vòng đời request (tránh render trùng cùng 1 QR trong 1 trang).
+     *
+     * @var array<string, string>
+     */
+    private static array $memoryCache = [];
+
     public static function normalizeStyle(?string $style): string
     {
         $style = trim((string) $style);
@@ -42,7 +52,22 @@ class QrCodeService
 
     public static function generateSvg(string $content, ?string $style = 'rounded_finder'): string
     {
-        $style = self::normalizeStyle($style);
+        $style    = self::normalizeStyle($style);
+        $cacheKey = self::SVG_CACHE_PREFIX . md5($style . '|' . $content);
+
+        if (isset(self::$memoryCache[$cacheKey])) {
+            return self::$memoryCache[$cacheKey];
+        }
+
+        try {
+            $cachedSvg = cache($cacheKey);
+            if (is_string($cachedSvg) && $cachedSvg !== '') {
+                self::$memoryCache[$cacheKey] = $cachedSvg;
+                return $cachedSvg;
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', 'QrCodeService cache read failed: ' . $e->getMessage());
+        }
 
         $optionsConfig = [
             'versionMin'       => 1,
@@ -87,7 +112,16 @@ class QrCodeService
 
         $options = new QROptions($optionsConfig);
         $qrcode  = new QRCode($options);
+        $svg     = (string) $qrcode->render($content);
 
-        return $qrcode->render($content);
+        self::$memoryCache[$cacheKey] = $svg;
+
+        try {
+            cache()->save($cacheKey, $svg, self::SVG_CACHE_TTL);
+        } catch (\Throwable $e) {
+            log_message('warning', 'QrCodeService cache write failed: ' . $e->getMessage());
+        }
+
+        return $svg;
     }
 }

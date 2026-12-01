@@ -3,11 +3,11 @@
 namespace App\Controllers;
 
 use App\Libraries\QrCodeService;
+use App\Libraries\ShortUrlCache;
 use App\Libraries\UrlValidator;
 use App\Models\QrCodeModel;
 use App\Models\ShortUrlDetailModel;
 use App\Models\ShortUrlModel;
-use App\Models\UserModel;
 use Config\Services;
 
 class QrCodeController extends BaseController
@@ -66,24 +66,39 @@ class QrCodeController extends BaseController
             return null;
         }
 
+        $shortUrlIds = [];
+        foreach ($candidates as $row) {
+            if (!empty($row['short_url_id'])) {
+                $shortUrlIds[] = (int) $row['short_url_id'];
+            }
+        }
+        if (empty($shortUrlIds)) {
+            return null;
+        }
+
+        // Gộp 1 truy vấn whereIn thay vì N+1 truy vấn trong vòng lặp
+        $allDetails = $detailModel->select('short_url_id, link_name, original_url')
+            ->whereIn('short_url_id', array_values(array_unique($shortUrlIds)))
+            ->orderBy('id', 'ASC')
+            ->findAll();
+
+        $detailsByShortId = [];
+        foreach ($allDetails as $d) {
+            $detailsByShortId[(int) $d['short_url_id']][] = [
+                'name' => (string) ($d['link_name'] ?? ''),
+                'url'  => (string) ($d['original_url'] ?? ''),
+            ];
+        }
+
         $targetSig = $this->buildQrFingerprint($userId, $title, $style, $validLinks);
 
         foreach ($candidates as $row) {
-            if (empty($row['short_url_id'])) {
+            $sid = (int) ($row['short_url_id'] ?? 0);
+            if ($sid <= 0) {
                 continue;
             }
-            $details = $detailModel->where('short_url_id', (int) $row['short_url_id'])
-                ->orderBy('id', 'ASC')
-                ->findAll();
 
-            $rowLinks = array_map(
-                static fn (array $d): array => [
-                    'name' => (string) ($d['link_name'] ?? ''),
-                    'url'  => (string) ($d['original_url'] ?? ''),
-                ],
-                $details
-            );
-
+            $rowLinks = $detailsByShortId[$sid] ?? [];
             if ($this->buildQrFingerprint($userId, (string) $row['title'], (string) $row['style'], $rowLinks) === $targetSig) {
                 return $row;
             }
@@ -351,6 +366,9 @@ class QrCodeController extends BaseController
 
         $qrModel->update((int) $id, ['updated_at' => date('Y-m-d H:i:s')]);
 
+        ShortUrlCache::forget($item['short_code'] ?? '');
+        ShortUrlCache::forget($finalCode);
+
         $newFullUrl = $this->baseUrl . '/' . $finalCode;
         $newSvg     = QrCodeService::generateSvg($newFullUrl, (string) $item['style']);
 
@@ -425,7 +443,6 @@ class QrCodeController extends BaseController
         $db            = \Config\Database::connect();
 
         $shortCode    = '';
-        $svgMarkup    = '';
         $newQrId      = 0;
         $createdOk    = false;
         $maxDbRetries = 5;
@@ -462,9 +479,6 @@ class QrCodeController extends BaseController
                         'clicks'       => 0,
                     ]);
                 }
-
-                $finalShortUrl = $this->baseUrl . '/' . $shortCode;
-                $svgMarkup     = QrCodeService::generateSvg($finalShortUrl, $style);
 
                 $qrModel->insert([
                     'user_id'      => $userId,
@@ -521,7 +535,11 @@ class QrCodeController extends BaseController
         $shortUrlModel = new ShortUrlModel();
         $detailModel   = new ShortUrlDetailModel();
 
-        $item = $qrModel->where('id', (int) $id)->where('user_id', $userId)->first();
+        $item = $qrModel->select('qrcodes.*, short_urls.short_code')
+            ->join('short_urls', 'short_urls.id = qrcodes.short_url_id', 'left')
+            ->where('qrcodes.id', (int) $id)
+            ->where('qrcodes.user_id', $userId)
+            ->first();
         if (!$item) {
             return redirect()->to('/qrcode')->with('error', 'Không tìm thấy mã QR hoặc bạn không có quyền chỉnh sửa!');
         }
@@ -555,9 +573,8 @@ class QrCodeController extends BaseController
             $detailModel->syncLinks((int) $item['short_url_id'], $validLinks);
         }
 
-        $userModel      = new UserModel();
-        $owner          = $userModel->find($item['user_id']);
-        $latestUserName = $owner ? $owner['name'] : $item['user_name'];
+        $sessionName    = (string) session()->get('user_name');
+        $latestUserName = $sessionName !== '' ? $sessionName : $item['user_name'];
 
         $qrModel->update((int) $id, [
             'title'      => $title,
@@ -571,6 +588,8 @@ class QrCodeController extends BaseController
         if ($db->transStatus() === false) {
             return redirect()->back()->with('error', 'Đã xảy ra lỗi khi cập nhật mã QR!');
         }
+
+        ShortUrlCache::forget($item['short_code'] ?? '');
 
         $fingerprint = $this->buildQrFingerprint($userId, $title, $style, $validLinks);
 
@@ -654,7 +673,11 @@ class QrCodeController extends BaseController
         $qrModel       = new QrCodeModel();
         $shortUrlModel = new ShortUrlModel();
 
-        $item = $qrModel->where('id', (int) $id)->where('user_id', $userId)->first();
+        $item = $qrModel->select('qrcodes.*, short_urls.short_code')
+            ->join('short_urls', 'short_urls.id = qrcodes.short_url_id', 'left')
+            ->where('qrcodes.id', (int) $id)
+            ->where('qrcodes.user_id', $userId)
+            ->first();
         if (!$item) {
             return redirect()->to('/qrcode')->with('error', 'Yêu cầu không hợp lệ!');
         }
@@ -672,6 +695,8 @@ class QrCodeController extends BaseController
         if ($db->transStatus() === false) {
             return redirect()->to('/qrcode')->with('error', 'Đã xảy ra lỗi khi xóa mã QR!');
         }
+
+        ShortUrlCache::forget($item['short_code'] ?? '');
 
         // Xóa dấu vân tay tạo gần nhất để người dùng có thể tạo lại nếu vừa xóa nhầm
         session()->remove(['last_qr_id', 'last_qr_fingerprint', 'last_qr_time']);
