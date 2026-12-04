@@ -14,6 +14,13 @@
     <script defer src="<?= asset_url('js/alpine.min.js'); ?>"></script>
     <!-- Nhúng Google reCAPTCHA v3 -->
     <script src="https://www.google.com/recaptcha/api.js?render=<?= esc($siteKey ?? '', 'url'); ?>"></script>
+    <style>
+        /* Ẩn nút hiện mật khẩu mặc định của Microsoft Edge để tránh hiện 2 biểu tượng con mắt */
+        input[type="password"]::-ms-reveal,
+        input[type="password"]::-ms-clear {
+            display: none;
+        }
+    </style>
 </head>
 <body class="font-['Plus_Jakarta_Sans'] bg-slate-50 text-slate-900 leading-relaxed min-h-screen flex flex-col justify-between selection:bg-indigo-500 selection:text-white">
 
@@ -52,12 +59,12 @@
 
     <!-- Switch Tabs dạng Pill -->
     <div class="flex p-1 bg-slate-100 rounded-xl mb-6">
-        <button type="button" @click="tab = 'login'; clientError = ''; showFlash = false;" :class="tab === 'login' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-950 bg-transparent'" class="flex-1 py-2.5 text-center font-bold text-xs rounded-lg transition-all cursor-pointer border-none">Đăng nhập</button>
-        <button type="button" @click="tab = 'register'; clientError = ''; showFlash = false;" :class="tab === 'register' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-950 bg-transparent'" class="flex-1 py-2.5 text-center font-bold text-xs rounded-lg transition-all cursor-pointer border-none">Đăng ký</button>
+        <button type="button" @click="tab = 'login'; clientError = ''; showFlash = false; hideAllPasswords();" :class="tab === 'login' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-950 bg-transparent'" class="flex-1 py-2.5 text-center font-bold text-xs rounded-lg transition-all cursor-pointer border-none">Đăng nhập</button>
+        <button type="button" @click="tab = 'register'; clientError = ''; showFlash = false; hideAllPasswords();" :class="tab === 'register' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-950 bg-transparent'" class="flex-1 py-2.5 text-center font-bold text-xs rounded-lg transition-all cursor-pointer border-none">Đăng ký</button>
     </div>
 
     <!-- Form Đăng nhập -->
-    <form id="formLogin" action="<?= base_url('auth/login'); ?>" method="post" x-show="tab === 'login'">
+    <form id="formLogin" action="<?= base_url('auth/login'); ?>" method="post" x-show="tab === 'login'" @submit="hideAllPasswords($el)">
         <?= csrf_field(); ?>
         <div class="mb-[1.15rem]">
             <label class="block font-semibold text-xs mb-1.5 text-slate-700">Email</label>
@@ -65,7 +72,22 @@
         </div>
         <div class="mb-[1.15rem]">
             <label class="block font-semibold text-xs mb-1.5 text-slate-700">Mật khẩu</label>
-            <input type="password" name="password" maxlength="72" autocomplete="current-password" class="w-full px-4 py-3 border-[1.5px] border-slate-200 rounded-xl text-sm bg-neutral-50 focus:outline-none focus:border-indigo-600 focus:bg-white transition-all" placeholder="••••••••" required>
+            <div class="relative">
+                <input type="password" :type="showLoginPassword ? 'text' : 'password'" name="password" maxlength="72" autocomplete="current-password" class="w-full pl-4 pr-11 py-3 border-[1.5px] border-slate-200 rounded-xl text-sm bg-neutral-50 focus:outline-none focus:border-indigo-600 focus:bg-white transition-all" placeholder="••••••••" required>
+                <button type="button" @click="showLoginPassword = !showLoginPassword"
+                        :aria-label="showLoginPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'"
+                        :aria-pressed="showLoginPassword.toString()"
+                        :title="showLoginPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'"
+                        class="absolute inset-y-0 right-0 flex items-center justify-center px-3.5 text-slate-400 hover:text-indigo-600 focus:outline-none focus-visible:text-indigo-600 bg-transparent border-none cursor-pointer transition-colors">
+                    <svg x-show="!showLoginPassword" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/>
+                    </svg>
+                    <svg x-show="showLoginPassword" style="display: none;" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.522 10.522 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88"/>
+                    </svg>
+                </button>
+            </div>
         </div>
         <button type="submit" class="inline-flex items-center justify-center gap-2 w-full px-6 py-3.5 text-sm font-semibold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 transition-all cursor-pointer border-none shadow-sm mt-2">Đăng nhập</button>
     </form>
@@ -83,11 +105,41 @@
         </div>
         <div class="mb-[1.15rem]">
             <label class="block font-semibold text-xs mb-1.5 text-slate-700">Mật khẩu</label>
-            <input type="password" name="password" x-model="password" minlength="8" maxlength="72" autocomplete="new-password" class="w-full px-4 py-3 border-[1.5px] border-slate-200 rounded-xl text-sm bg-neutral-50 focus:outline-none focus:border-indigo-600 focus:bg-white transition-all" placeholder="Ít nhất 8 ký tự (có hoa, thường, số)" required>
+            <div class="relative">
+                <input type="password" :type="showRegPassword ? 'text' : 'password'" name="password" x-model="password" minlength="8" maxlength="72" autocomplete="new-password" class="w-full pl-4 pr-11 py-3 border-[1.5px] border-slate-200 rounded-xl text-sm bg-neutral-50 focus:outline-none focus:border-indigo-600 focus:bg-white transition-all" placeholder="Ít nhất 8 ký tự (có hoa, thường, số)" required>
+                <button type="button" @click="showRegPassword = !showRegPassword"
+                        :aria-label="showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'"
+                        :aria-pressed="showRegPassword.toString()"
+                        :title="showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'"
+                        class="absolute inset-y-0 right-0 flex items-center justify-center px-3.5 text-slate-400 hover:text-indigo-600 focus:outline-none focus-visible:text-indigo-600 bg-transparent border-none cursor-pointer transition-colors">
+                    <svg x-show="!showRegPassword" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/>
+                    </svg>
+                    <svg x-show="showRegPassword" style="display: none;" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.522 10.522 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88"/>
+                    </svg>
+                </button>
+            </div>
         </div>
         <div class="mb-[1.15rem]">
             <label class="block font-semibold text-xs mb-1.5 text-slate-700">Xác nhận mật khẩu</label>
-            <input type="password" name="conf_password" x-model="confPassword" minlength="8" maxlength="72" autocomplete="new-password" class="w-full px-4 py-3 border-[1.5px] border-slate-200 rounded-xl text-sm bg-neutral-50 focus:outline-none focus:border-indigo-600 focus:bg-white transition-all" placeholder="Nhập lại mật khẩu" required>
+            <div class="relative">
+                <input type="password" :type="showRegConfPassword ? 'text' : 'password'" name="conf_password" x-model="confPassword" minlength="8" maxlength="72" autocomplete="new-password" class="w-full pl-4 pr-11 py-3 border-[1.5px] border-slate-200 rounded-xl text-sm bg-neutral-50 focus:outline-none focus:border-indigo-600 focus:bg-white transition-all" placeholder="Nhập lại mật khẩu" required>
+                <button type="button" @click="showRegConfPassword = !showRegConfPassword"
+                        :aria-label="showRegConfPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'"
+                        :aria-pressed="showRegConfPassword.toString()"
+                        :title="showRegConfPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'"
+                        class="absolute inset-y-0 right-0 flex items-center justify-center px-3.5 text-slate-400 hover:text-indigo-600 focus:outline-none focus-visible:text-indigo-600 bg-transparent border-none cursor-pointer transition-colors">
+                    <svg x-show="!showRegConfPassword" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/>
+                    </svg>
+                    <svg x-show="showRegConfPassword" style="display: none;" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.522 10.522 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88"/>
+                    </svg>
+                </button>
+            </div>
         </div>
 
         <button type="submit" :disabled="submitting"
@@ -130,9 +182,23 @@ document.addEventListener('alpine:init', () => {
         email: window.authInitConfig.email,
         password: '',
         confPassword: '',
+        showLoginPassword: false,
+        showRegPassword: false,
+        showRegConfPassword: false,
         clientError: '',
         showFlash: true,
         submitting: false,
+
+        hideAllPasswords(formEl = null) {
+            this.showLoginPassword = false;
+            this.showRegPassword = false;
+            this.showRegConfPassword = false;
+            if (formEl) {
+                formEl.querySelectorAll('input[name="password"], input[name="conf_password"]').forEach((el) => {
+                    el.type = 'password';
+                });
+            }
+        },
 
         validateAndRegister() {
             if (this.submitting) return;
@@ -176,6 +242,7 @@ document.addEventListener('alpine:init', () => {
                         form.appendChild(existing);
                     }
                     existing.value = token;
+                    this.hideAllPasswords(form);
                     form.submit();
                 }).catch(() => {
                     this.submitting = false;
